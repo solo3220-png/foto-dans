@@ -92,60 +92,74 @@ else:
 
 BASLAT = """
 #@title 4️⃣ Sunucuyu başlat ve bağlantıyı al
-import os, re, secrets, subprocess, sys, time
+# Sunucu ARKA PLANDA çalışır: bu hücre bitince de açık kalır, tarayıcı kopsa bile durmaz.
+import os, re, secrets, subprocess, sys, time, urllib.request
 
 os.chdir("/content/foto_dans")
 !python yamala.py /content/SadTalker
 
-if "FOTO_DANS_ANAHTAR" not in os.environ:
-    os.environ["FOTO_DANS_ANAHTAR"] = secrets.token_urlsafe(12)
-os.environ["SADTALKER_KLASORU"] = "/content/SadTalker"
+anahtar_dosyasi = "/content/anahtar.txt"
+if not os.path.exists(anahtar_dosyasi):
+    open(anahtar_dosyasi, "w").write(secrets.token_urlsafe(12))
+anahtar = open(anahtar_dosyasi).read().strip()
+ortam = dict(os.environ, FOTO_DANS_ANAHTAR=anahtar, SADTALKER_KLASORU="/content/SadTalker")
 
-for eski in ("uvicorn", "cloudflared"):
-    subprocess.run(["pkill", "-f", eski])
-time.sleep(1)
-
-sunucu = subprocess.Popen(
+!pkill -f "uvicorn app:app"; pkill -f cloudflared; sleep 1
+subprocess.Popen(
     [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", "8000"],
-    stdout=open("/content/sunucu.log", "w"), stderr=subprocess.STDOUT,
+    stdout=open("/content/sunucu.log", "w"), stderr=subprocess.STDOUT, env=ortam, start_new_session=True,
 )
-tunel = subprocess.Popen(
+subprocess.Popen(
     ["/content/cloudflared", "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:8000"],
-    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    stdout=open("/content/tunel.log", "w"), stderr=subprocess.STDOUT, start_new_session=True,
 )
+
+print("Tünel açılıyor…")
 adres = None
-for satir in tunel.stdout:
-    bulunan = re.search(r"https://[a-z0-9-]+\\.trycloudflare\\.com", satir)
+for _ in range(60):
+    time.sleep(1)
+    bulunan = re.search(r"https://[a-z0-9-]+\\.trycloudflare\\.com", open("/content/tunel.log").read())
     if bulunan:
         adres = bulunan.group(0)
         break
 if not adres:
     raise SystemExit("Tünel açılamadı, bu hücreyi tekrar çalıştır.")
 
-baglanti = f"{adres}?anahtar={os.environ['FOTO_DANS_ANAHTAR']}"
+baglanti = f"{adres}?anahtar={anahtar}"
+open("/content/baglanti.txt", "w").write(baglanti)
+
+print("Bağlantının internette hazır olması bekleniyor (en fazla 2 dk)…")
+hazir = False
+for _ in range(40):
+    try:
+        with urllib.request.urlopen(f"{adres}/saglik?anahtar={anahtar}", timeout=10) as yanit:
+            hazir = yanit.status == 200
+    except Exception:
+        pass
+    if hazir:
+        break
+    time.sleep(3)
+
 print("=" * 70)
 print("🔗 BAĞLANTI (uygulamaya yapıştır):")
 print()
 print(baglanti)
 print()
 print("=" * 70)
-print("Bu hücre çalıştığı sürece sunucu açık. Durdurmak için ⏹ düğmesine bas.")
+print("✅ Hazır! Sunucu arka planda çalışıyor, bu sekmeyi açık bırakman yeterli." if hazir
+      else "⚠️ Bağlantı henüz cevap vermiyor. 1-2 dk sonra uygulamada Bağlan'a bas.")
+"""
 
-try:
-    import threading
-    threading.Thread(target=lambda: [None for _ in tunel.stdout], daemon=True).start()
-    while sunucu.poll() is None:
-        time.sleep(30)
-    print("Sunucu durdu! Günlük:")
-    print(open("/content/sunucu.log").read()[-3000:])
-except KeyboardInterrupt:
-    sunucu.terminate(); tunel.terminate()
-    print("Sunucu kapatıldı.")
+TEKRAR = """
+#@title 🔁 Bağlantıyı tekrar göster
+print(open("/content/baglanti.txt").read())
 """
 
 GUNLUK = """
 #@title 🛠️ Sorun olursa: sunucu günlüğünü göster
 print(open("/content/sunucu.log").read()[-5000:])
+print("--- tünel ---")
+print(open("/content/tunel.log").read()[-1500:])
 """
 
 
@@ -157,7 +171,7 @@ def main() -> None:
         dosya_hucreleri.append(f"%%writefile /content/foto_dans/{ad}\n{icerik}")
     hucreler.append(md("### 3️⃣ Sunucu dosyaları\nAşağıdaki hücreler sunucu kodunu diske yazar. Dokunmana gerek yok, sadece çalıştır."))
     hucreler += [kod(h) for h in dosya_hucreleri]
-    hucreler += [kod(BASLAT, "baslat"), kod(GUNLUK, "gunluk")]
+    hucreler += [kod(BASLAT, "baslat"), kod(TEKRAR, "tekrar"), kod(GUNLUK, "gunluk")]
 
     defter = {
         "nbformat": 4, "nbformat_minor": 0,
