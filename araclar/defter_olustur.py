@@ -48,7 +48,7 @@ KURULUM = """
 %cd /content
 !test -d SadTalker || git clone -q --depth 1 https://github.com/OpenTalker/SadTalker
 # Her paketi tek tek kuruyoruz; biri hata verirse yedek yöntemi deniyoruz
-import subprocess, sys
+import importlib.util, subprocess, sys
 def kur(*paketler, ek=()):
     for deneme in (list(ek), list(ek) + ["--no-deps"]):
         sonuc = subprocess.run([sys.executable, "-m", "pip", "install", "-q", *deneme, *paketler],
@@ -58,9 +58,29 @@ def kur(*paketler, ek=()):
     print("⚠️ kurulamadı:", *paketler)
     print("\\n".join((sonuc.stderr or sonuc.stdout).strip().splitlines()[-12:]))
 
+def basicsr_kur():
+    # basicsr 1.4.2'nin setup.py dosyası Python 3.13'te bozuk; indirip düzeltip kuruyoruz
+    import glob, json, tarfile, tempfile, urllib.request
+    gecici = tempfile.mkdtemp()
+    bilgi = json.load(urllib.request.urlopen("https://pypi.org/pypi/basicsr/1.4.2/json"))
+    adres = [u["url"] for u in bilgi["urls"] if u["filename"].endswith(".tar.gz")][0]
+    arsiv = os.path.join(gecici, "basicsr.tar.gz")
+    urllib.request.urlretrieve(adres, arsiv)
+    with tarfile.open(arsiv) as t:
+        t.extractall(gecici, filter="data")
+    kaynak = os.path.join(gecici, "basicsr-1.4.2")
+    setup = os.path.join(kaynak, "setup.py")
+    metin = open(setup).read().replace(
+        "        exec(compile(f.read(), version_file, 'exec'))\\n    return locals()['__version__']",
+        "        kapsam = {}\\n        exec(compile(f.read(), version_file, 'exec'), kapsam)\\n    return kapsam['__version__']")
+    open(setup, "w").write(metin)
+    kur(kaynak, ek=["--no-build-isolation"])
+
+import os
 kur("cython")
-kur("basicsr", ek=["--no-build-isolation"])
-for paket in ["filterpy", "facexlib", "gfpgan", "face_alignment==1.3.5", "kornia", "yacs", "pydub",
+if importlib.util.find_spec("basicsr") is None:
+    basicsr_kur()
+for paket in ["audioop-lts", "filterpy", "facexlib", "gfpgan", "face_alignment==1.3.5", "kornia", "yacs", "pydub",
               "safetensors", "av", "imageio", "imageio-ffmpeg", "scikit-image", "librosa", "demucs",
               "rembg[cpu]", "fastapi", "uvicorn[standard]", "python-multipart"]:
     kur(paket)
