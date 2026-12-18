@@ -1,0 +1,109 @@
+name: Uygulamayı derle
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: derle-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_SURUMU: "3.50.3"
+
+jobs:
+  sunucu:
+    name: Sunucu testi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Not defteri güncel mi?
+        run: |
+          python araclar/defter_olustur.py
+          git diff --exit-code colab/ || (echo "::error::Sunucu kodu değişmiş ama colab/FotoDans.ipynb yeniden üretilmemiş. 'python araclar/defter_olustur.py' çalıştır." && exit 1)
+      - name: Python sözdizimi
+        run: python -m py_compile sunucu/*.py araclar/*.py
+
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: uygulama
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      # Her derlemede aynı imza anahtarı kullanılsın ki güncellemeyi eski sürümün üstüne kurabilesin
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-imza-anahtari-v1
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_SURUMU }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build apk --release
+      - run: mv build/app/outputs/flutter-apk/app-release.apk FotoDans.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: uygulama/FotoDans.apk
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: uygulama
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_SURUMU }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath FotoDans-Windows.zip
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: uygulama/FotoDans-Windows.zip
+
+  yayinla:
+    name: Son sürümü yayınla
+    if: github.event_name != 'pull_request'
+    needs: [sunucu, android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dosyalar
+          merge-multiple: true
+      - name: "GitHub Releases: son-surum"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete son-surum --cleanup-tag --yes || true
+          gh release create son-surum dosyalar/FotoDans.apk dosyalar/FotoDans-Windows.zip \
+            --title "Foto Dans – son sürüm" --latest \
+            --notes "📱 Android: **FotoDans.apk** dosyasını indirip kur.
+          💻 Windows: **FotoDans-Windows.zip** dosyasını indir, klasöre çıkar, foto_dans.exe'yi çalıştır.
+
+          Derleme: ${GITHUB_SHA::7}"
