@@ -47,13 +47,23 @@ KURULUM = """
 #@title 2️⃣ Kurulum (ilk seferde 5-10 dk)
 %cd /content
 !test -d SadTalker || git clone -q --depth 1 https://github.com/OpenTalker/SadTalker
-# Paketleri gruplar hâlinde kuruyoruz: biri hata verirse diğerleri yine kurulsun
-!pip install -q cython
-!pip install -q --no-build-isolation basicsr
-!pip install -q face_alignment==1.3.5 kornia yacs pydub safetensors av imageio imageio-ffmpeg scikit-image
-!pip install -q --no-build-isolation facexlib gfpgan
-!pip install -q librosa demucs "rembg[cpu]"
-!pip install -q fastapi "uvicorn[standard]" python-multipart
+# Her paketi tek tek kuruyoruz; biri hata verirse yedek yöntemi deniyoruz
+import subprocess, sys
+def kur(*paketler, ek=()):
+    for deneme in (list(ek), list(ek) + ["--no-deps"]):
+        sonuc = subprocess.run([sys.executable, "-m", "pip", "install", "-q", *deneme, *paketler],
+                               capture_output=True, text=True)
+        if sonuc.returncode == 0:
+            return
+    print("⚠️ kurulamadı:", *paketler)
+    print("\\n".join((sonuc.stderr or sonuc.stdout).strip().splitlines()[-12:]))
+
+kur("cython")
+kur("basicsr", ek=["--no-build-isolation"])
+for paket in ["filterpy", "facexlib", "gfpgan", "face_alignment==1.3.5", "kornia", "yacs", "pydub",
+              "safetensors", "av", "imageio", "imageio-ffmpeg", "scikit-image", "librosa", "demucs",
+              "rembg[cpu]", "fastapi", "uvicorn[standard]", "python-multipart"]:
+    kur(paket)
 !cd SadTalker && bash scripts/download_models.sh > /dev/null 2>&1; ls SadTalker/checkpoints
 !test -f /content/cloudflared || wget -q -O /content/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
 !chmod +x /content/cloudflared
