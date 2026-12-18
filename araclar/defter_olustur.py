@@ -47,11 +47,37 @@ KURULUM = """
 #@title 2️⃣ Kurulum (ilk seferde 5-10 dk)
 %cd /content
 !test -d SadTalker || git clone -q --depth 1 https://github.com/OpenTalker/SadTalker
-!pip install -q face_alignment==1.3.5 kornia yacs pydub librosa basicsr facexlib gfpgan safetensors av imageio imageio-ffmpeg scikit-image demucs "rembg[cpu]" fastapi "uvicorn[standard]" python-multipart
+# Paketleri gruplar hâlinde kuruyoruz: biri hata verirse diğerleri yine kurulsun
+!pip install -q cython
+!pip install -q --no-build-isolation basicsr
+!pip install -q face_alignment==1.3.5 kornia yacs pydub safetensors av imageio imageio-ffmpeg scikit-image
+!pip install -q --no-build-isolation facexlib gfpgan
+!pip install -q librosa demucs "rembg[cpu]"
+!pip install -q fastapi "uvicorn[standard]" python-multipart
 !cd SadTalker && bash scripts/download_models.sh > /dev/null 2>&1; ls SadTalker/checkpoints
 !test -f /content/cloudflared || wget -q -O /content/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
 !chmod +x /content/cloudflared
 !mkdir -p /content/foto_dans
+
+import importlib, importlib.util, pathlib
+# basicsr yeni torchvision'da kaldırılan bir modülü kullanıyor; içe aktarmadan önce düzelt
+spec = importlib.util.find_spec("basicsr")
+if spec and spec.origin:
+    deg = pathlib.Path(spec.origin).parent / "data" / "degradations.py"
+    deg.write_text(deg.read_text().replace("torchvision.transforms.functional_tensor", "torchvision.transforms.functional"))
+eksik = []
+for paket in ["basicsr", "kornia", "face_alignment", "facexlib", "gfpgan", "yacs", "pydub", "safetensors",
+              "librosa", "demucs", "rembg", "fastapi", "uvicorn", "multipart"]:
+    try:
+        importlib.import_module(paket)
+    except Exception as hata:
+        eksik.append(f"{paket} ({hata.__class__.__name__}: {hata})")
+if eksik:
+    print("❌ Kurulamayan paketler:")
+    print("\\n".join(eksik))
+    print("Bu ekranın görüntüsünü at.")
+else:
+    print("✅ Bütün paketler kuruldu")
 """
 
 BASLAT = """
